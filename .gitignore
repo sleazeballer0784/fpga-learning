@@ -1,0 +1,11 @@
+# Vivado generated output: rebuilt every time, don't track
+*.runs/
+*.cache/
+*.hw/
+*.sim/
+*.gen/
+*.ip_user_files/
+.Xil/
+*.jou
+*.log
+*.str
