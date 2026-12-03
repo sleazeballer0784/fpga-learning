@@ -4,32 +4,28 @@ module top (
     output logic CA, CB, CC, CD, CE, CF, CG, DP,
     output logic [7:0] AN
 );
-    logic [6:0] seg;   // {a, b, c, d, e, f, g}, 1 = on
+    logic [3:0] a, b;     // the two numbers
+    logic [3:0] sum;      // bottom 4 bits of the answer
+    logic       carry;    // 5th bit of the answer
+    logic [6:0] seg;
 
-    always_comb begin
-        case (SW[3:0])
-            4'h0: seg = 7'b1111110;
-            4'h1: seg = 7'b0110000;
-            4'h2: seg = 7'b1101101;
-            4'h3: seg = 7'b1111001;
-            4'h4: seg = 7'b0110011;
-            4'h5: seg = 7'b1011011;
-            4'h6: seg = 7'b1011111;
-            4'h7: seg = 7'b1110000;
-            4'h8: seg = 7'b1111111;
-            4'h9: seg = 7'b1111011;
-            4'hA: seg = 7'b1110111;
-            4'hb: seg = 7'b0011111;
-            4'hC: seg = 7'b1001110;
-            4'hd: seg = 7'b0111101;
-            4'hE: seg = 7'b1001111;
-            4'hF: seg = 7'b1000111;
-            default: seg = 7'b0000000;
-        endcase
-    end
+    assign a = SW[3:0];
+    assign b = SW[7:4];
+
+    // YOUR JOB: write one line here that adds a and b,
+    assign {carry, sum} = a + b;
+    // putting the 5-bit answer into carry and sum together
+
+    hex_to_7seg decoder (
+        .hex(sum),        // the decoder now shows the sum, not the switches
+        .seg(seg)
+    );
 
     assign {CA, CB, CC, CD, CE, CF, CG} = ~seg;
     assign DP  = 1'b1;
     assign AN  = 8'b11111110;
-    assign LED = SW;
+
+    assign LED[3:0]  = sum;     // LEDs 0-3 show the sum in binary
+    assign LED[4]    = carry;   // LED 4 = carry
+    assign LED[15:5] = '0;      // the rest off
 endmodule
