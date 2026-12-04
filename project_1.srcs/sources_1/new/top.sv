@@ -1,34 +1,40 @@
 module top (
+    input  logic        CLK100MHZ,
     input  logic [15:0] SW,
     output logic [15:0] LED,
     output logic CA, CB, CC, CD, CE, CF, CG, DP,
     output logic [7:0] AN
 );
-    logic [3:0] a, b, result;
-    logic [2:0] op;
-    logic [6:0] seg;
+    logic [25:0] count  = '0;      // LED[0] counter
+    logic        blink  = 1'b0;    // LED[0] state
+    logic [25:0] count2 = '0;      // LED[1] counter
+    logic        blink2 = 1'b0;    // LED[1] state
 
-    assign a  = SW[3:0];
-    assign b  = SW[7:4];
-    assign op = SW[10:8];
+    // LED[0]: flips every 0.5 s → 1 blink per second
+    always_ff @(posedge CLK100MHZ) begin
+        if (count == 26'd49_999_999) begin
+            count <= '0;
+            blink <= ~blink;
+        end else begin
+            count <= count + 1;
+        end
+    end
 
-    alu u_alu (
-        .a(a),
-        .b(b),
-        .op(op),
-        .result(result)
-    );
+    // LED[1]: flips every 0.25 s → 2 blinks per second
+    always_ff @(posedge CLK100MHZ) begin
+        if (count2 == 26'd24_999_999) begin
+            count2 <= '0;
+            blink2 <= ~blink2;
+        end else begin
+            count2 <= count2 + 1;
+        end
+    end
 
-    hex_to_7seg decoder (
-        .hex(result),     // display shows the ALU's answer
-        .seg(seg)
-    );
+    assign LED[0]    = blink;
+    assign LED[1]    = blink2;
+    assign LED[15:2] = '0;
 
-    assign {CA, CB, CC, CD, CE, CF, CG} = ~seg;
-    assign DP  = 1'b1;
-    assign AN  = 8'b11111110;
-
-    assign LED[3:0]  = result;           // result in binary
-    assign LED[14:4] = '0;
-    assign LED[15]   = (result == 4'b0); // zero flag
+    // 7-seg off
+    assign {CA, CB, CC, CD, CE, CF, CG, DP} = 8'hFF;
+    assign AN = 8'hFF;
 endmodule
