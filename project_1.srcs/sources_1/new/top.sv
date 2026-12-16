@@ -2,11 +2,21 @@ module top (
     input  logic        CLK100MHZ,
     input logic BTNU,
     input logic BTND,
+    input logic CPU_RESETN,
     input  logic [15:0] SW,
     output logic [15:0] LED,
     output logic CA, CB, CC, CD, CE, CF, CG, DP,
     output logic [7:0] AN
 );
+    //reset 
+    logic rst;
+    debouncer reset (
+    .clk(CLK100MHZ), 
+    .raw(~CPU_RESETN),
+    .clean(rst)
+    );
+    
+  
    //synchroniser
         logic btn;
     debouncer db (
@@ -34,10 +44,12 @@ module top (
     logic press2;
     assign press2 = btn2 & ~btn_prev2;
 
-    // 3. change count
+    //  change count
     logic [3:0] count = '0;
     always_ff @(posedge CLK100MHZ)
-        if (press)
+        if (rst) 
+        count <= '0;
+        else if (press)
             count <= count + 1;
         else if (press2) 
             count <= count - 1;
