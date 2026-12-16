@@ -1,33 +1,48 @@
 module top (
     input  logic        CLK100MHZ,
-    input  logic        BTNC,
+    input logic BTNU,
+    input logic BTND,
     input  logic [15:0] SW,
     output logic [15:0] LED,
     output logic CA, CB, CC, CD, CE, CF, CG, DP,
     output logic [7:0] AN
 );
-    // 1. synchronizer: pass the button through two flip-flops
+   //synchroniser
         logic btn;
     debouncer db (
         .clk(CLK100MHZ),
-        .raw(BTNC),
+        .raw(BTNU),
         .clean(btn)
     );
+        logic btn2;
+   debouncer db2 (
+        .clk(CLK100MHZ),
+        .raw(BTND),
+        .clean(btn2)
+        );
 
-    // 2. edge detection: one-tick pulse when the button goes down
+    // edge detection
     logic btn_prev = 1'b0;
     always_ff @(posedge CLK100MHZ)
         btn_prev <= btn;
     logic press;
     assign press = btn & ~btn_prev;
+    
+        logic btn_prev2 = 1'b0;
+    always_ff @(posedge CLK100MHZ)
+        btn_prev2 <= btn2;
+    logic press2;
+    assign press2 = btn2 & ~btn_prev2;
 
-    // 3. the counter
+    // 3. change count
     logic [3:0] count = '0;
     always_ff @(posedge CLK100MHZ)
         if (press)
             count <= count + 1;
+        else if (press2) 
+            count <= count - 1;
 
-    // 4. show it
+   // 7seg
     logic [6:0] seg;
     hex_to_7seg decoder (.hex(count), .seg(seg));
 
