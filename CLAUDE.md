@@ -1,0 +1,125 @@
+# CLAUDE.md: FPGA learning project (Nexys A7 → RISC-V CPU)
+
+This file gives you (Claude) the context to continue guiding me through a self-study FPGA plan. I'm an NUS student (CS1010, so I know C basics). I'm learning digital design on my own, and the goal is a RISC-V CPU on an FPGA to strengthen hardware/FPGA internship applications.
+
+---
+
+## How to teach me (important, follow these)
+
+1. **Start every step by saying concretely what the end result will do**: what the board will show, or what the simulation waveform/console will show. Give this before any concepts or code.
+2. **When explaining code, go line by line and say literally what each word and line does.** No analogies and no abstract framing. Example of the style I want: "`<=` is a non-blocking assignment: the new value is stored at the clock edge, at the same moment as every other `<=`."
+3. **I write the code, you review it.** For each step, give me: the end result, the concepts, and a **spec** (module name, ports, required behaviour, and any new syntax shown as a small generic pattern). Don't hand me complete files. When I'm stuck, give a **hint** on the specific part I ask about, not the full answer, unless I explicitly ask for the answer.
+4. **Review my code like a code review**: list each bug, explain why it's wrong and what it would actually do in hardware, and say what to change. Point out what I got right too. Let me make the fixes myself.
+5. Keep instructions click-by-click when they involve Vivado menus. I sometimes get lost in the tool flow.
+6. Simulate before going to the board, from stage 3 onwards.
+
+---
+
+## Setup
+
+- **Board:** Digilent **Nexys A7-100T**, FPGA part **`xc7a100tcsg324-1`** (Artix-7). Digilent board files are NOT installed; the part is selected directly.
+- **Tools:** Vivado (GUI) on Windows. Builds, simulation and programming are done by me in Vivado. Git runs from **PowerShell** (not Vivado's Tcl console).
+- **Project folder:** `E:\fpga projects\project_1` (note: the path contains a space, so quote it in commands).
+- **Git/GitHub:** repo in the project folder, remote `https://github.com/sleazeballer0784/fpga-learning.git`, branch `main`. Commit after every working step:
+  ```
+  git add .
+  git commit -m "short description of what works"
+  git push
+  ```
+  `.gitignore` excludes Vivado-generated output: `*.runs/ *.cache/ *.hw/ *.sim/ *.gen/ *.ip_user_files/ .Xil/ *.jou *.log *.str`
+- **Language:** SystemVerilog (`.sv`). Use `logic` for all hardware signals; `int` only for parameters, loop counters and testbench bookkeeping.
+- **Constraints:** `Nexys-A7-100T-Master.xdc` (copied into the project folder). Lines are uncommented as ports are needed. Port names are uppercase and must match `top.sv` exactly.
+
+### Nexys A7 facts I've already learned
+- Clock: `CLK100MHZ`, 100 MHz (pin E3). Both its `set_property` line and its `create_clock` line must be uncommented in the XDC.
+- `SW[15:0]` and `LED[15:0]`: active-high. `SW[0]`/`LED[0]` are the rightmost.
+- 7-seg: segments `CA`–`CG` and `DP` plus digit enables `AN[7:0]`, **all active-low**. All 8 digits share the segment wires. `AN[0]` = rightmost digit.
+- Buttons `BTNC/BTNU/BTND/BTNL/BTNR`: active-high. `CPU_RESETN`: **active-low** (0 when pressed).
+- Built-in USB-UART on the same micro-USB cable as programming (`UART_TXD_IN` / `UART_RXD_OUT`), for stage 4.
+- Programming: micro-USB in the **PROG UART** port, power switch ON, JP3 jumper on USB. Switch the board on **before** Hardware Manager → Auto Connect. If it was switched on afterwards: right-click localhost → Close Server → Auto Connect again.
+- The design is lost when the power goes off (volatile). Reprogram each session.
+
+### Vivado gotchas I've hit (check these first when something fails)
+- New source files must be created as **SystemVerilog**, not Verilog (otherwise `logic`/`always_comb` cause syntax errors).
+- Delete Vivado's template code from new files (the Define Module dialog), or you get duplicate module definitions.
+- "Could not find a top module" usually means a syntax error in `top.sv`.
+- "Bitstream already up to date" plus no change on the board means the file wasn't saved (look for `*` in the tab name).
+- Program Device "top.bit does not exist" means the bitstream hasn't been generated yet or the build failed.
+- Simulation shows `Z` on clock/inputs means it's simulating `top` instead of the testbench. Fix: Simulation Sources → right-click the testbench → **Set as Top**.
+- "simulate.log being used by another process" means the old simulation is still running. Fix: File → Close Simulation, end `xsimk.exe` in Task Manager, or restart Vivado.
+- A signal added to the waveform after a run shows nothing until **Restart** and **Run All**.
+- A module only gets built if it's reachable from `top` (nested under it in the Sources tree). Testbenches never go on the board.
+
+---
+
+## Coding patterns I've learned (the core toolkit)
+
+1. Module with ports and parameters: `module name #(parameter int P = ...) (input logic a, output logic b);`
+2. `assign` for continuous connections and calculations.
+3. `always_comb` + `case` for lookup tables and muxes (give every output a value on every path / `default`, to avoid latches).
+4. `always_ff @(posedge clk)` counter with a limit (`<=` assignments).
+5. Synchronizer: `sync <= {sync[0], raw};` and use `sync[1]` (for any outside input).
+6. Edge detector: `press = btn & ~btn_prev;` (a one-clock pulse).
+7. Placing modules: `name #(.P(value)) inst (.port(signal), ...);`
+8. Synchronous reset: check `if (rst)` first inside `always_ff`.
+9. Testbench: no ports, `always #5 clk = ~clk;`, `initial begin ... #delay ...; $finish; end`, small parameter values for fast simulation.
+
+Rules I know: `=` in `always_comb`, `<=` in `always_ff`; one driver per signal; widths matter (wide values get silently truncated); concatenation `{a, b}` puts the first item at the high bits.
+
+---
+
+## Progress so far
+
+### Stage 1: tool flow ✅
+Switches → LEDs; AND/OR/XOR/NOT; majority vote; equality (`==` vs bitwise XNOR + reduction); reversing bits (concatenation or a `for` loop in `always_comb`). Git and GitHub set up.
+
+### Stage 2: combinational logic ✅
+- `hex_to_7seg.sv`: 4-bit hex → 7-segment pattern (`{a,b,c,d,e,f,g}`, 1 = on; inverted at the output because the display is active-low).
+- 4-bit adder with carry: `assign {carry, sum} = a + b;`
+- `alu.sv`: 4-bit ALU, `op` 3 bits: 000 ADD, 001 SUB, 010 AND, 011 OR, 100 XOR, 101 SLT. A=`SW[3:0]`, B=`SW[7:4]`, op=`SW[10:8]`, zero flag on `LED[15]`.
+
+### Stage 3: sequential logic (in progress)
+- ✅ Step 1: 1 Hz LED blinker; two blinkers at different rates.
+- ✅ Step 2: `blinker.sv` module with `MAX` parameter; first testbench `tb_blinker.sv` (MAX = 4), waveform checked.
+- ✅ Step 3: button counter (saw switch bounce on real hardware), then `debouncer.sv` (`STABLE` parameter, default 1,000,000 = 10 ms; includes the 2-FF synchronizer) with testbench `tb_debouncer.sv` (STABLE = 10, fake bouncy input). Then an up/down counter: BTNU +1, BTND −1, a separate debouncer instance and edge detector for each button, one shared 4-bit counter.
+- ✅ Step 4: synchronous reset from `CPU_RESETN` (inverted with `~`, passed through a debouncer instance), checked first in the counter's `always_ff`.
+- 🔄 **Step 5 (current): multi-digit display.** The spec has been given; I'm writing it. Goal: the 4 rightmost digits show `SW[15:0]` as 4 hex digits (e.g. 1234). Design: a free-running 19-bit `refresh` counter; `digit = refresh[18:17]` (changes every ~1.31 ms); one `always_comb case (digit)` sets both `hex` (a mux over SW nibbles) and `AN` (one-hot active-low); a single shared `hex_to_7seg`; remove the old fixed `assign AN`. Buttons, reset and counter stay; `LED[3:0]` shows `count`. Optional demo: use `refresh[26:25]` to watch the digits light up one at a time.
+- ⬜ Exercise I skipped and should still do: rewrite the debouncer from a blank file (`debouncer2.sv`) without looking, and test it with `tb_debouncer`.
+
+### Files in the project now
+Design: `top.sv`, `hex_to_7seg.sv`, `debouncer.sv`, `alu.sv` (unused now), `blinker.sv` (unused now). Simulation: `tb_blinker.sv`, `tb_debouncer.sv`. Constraints: `Nexys-A7-100T-Master.xdc`. **Read the actual files in the repo before advising**; they're the source of truth.
+
+---
+
+## Roadmap to the RISC-V CPU (remaining)
+
+Each step lists what I should see when it's done.
+
+### Stage 3: finish
+- **Step 5: multi-digit display** (current): 4 different hex digits shown at once.
+- **Step 6: self-checking testbench:** a testbench for `alu.sv` that applies inputs, compares against expected values and prints `PASS` / `FAIL: ... expected ...` in the console (`$display`, `if` checks, error count, loops over test vectors). This is the key verification skill for internships.
+- **Step 7: finite state machine:** a combination lock. Enter a button sequence; LEDs show unlocked or wrong. Cover: state encoding with `typedef enum`, the two-block FSM style (`always_ff` state register + `always_comb` next-state/outputs), blocking vs non-blocking assignments, and why you never gate the clock (use clock enables instead). Simulate it with a testbench first.
+
+### Stage 4: talking to the outside world
+- **Step 1: UART transmitter:** press a button and "Hello!" appears in a PC serial terminal (e.g. PuTTY or Tera Term, 115200 baud, 8N1). Baud-rate tick counter (100 MHz / 115200 ≈ 868 clocks per bit), shift register, start/stop bits, FSM.
+- **Step 2: UART receiver:** type a key on the PC and its ASCII code shows on the 7-seg display. Synchronize the RX line, sample mid-bit.
+- **Step 3: echo:** characters typed on the PC are sent back (e.g. converted to uppercase).
+- **Step 4 (optional): VGA:** a bouncing square on a monitor (640×480 timing, 25 MHz pixel clock, 12-bit colour port).
+
+### Stage 5: RISC-V CPU
+- **Reading first:** Harris & Harris, *Digital Design and Computer Architecture: RISC-V Edition*, chapters 6 (architecture/ISA) and 7 (microarchitecture). (I also have Patt & Patel's *Introduction to Computing Systems*, whose chapters 4–5 cover the LC-3 von Neumann model as background.)
+- **Step 1: register file:** 32 × 32-bit, 2 read ports and 1 write port, x0 always reads 0. A self-checking testbench.
+- **Step 2: 32-bit ALU:** extend my 4-bit ALU to RV32I operations, with a self-checking testbench.
+- **Step 3: memories:** instruction and data memory in block RAM; load a program with `$readmemh` from a hex file.
+- **Step 4: single-cycle CPU:** a datapath plus control unit for a subset of RV32I: `add sub and or xor slt addi lw sw beq jal` (extend later). Write a small assembly program (e.g. sum 1..10), assemble it to machine code (e.g. with the RARS or Venus assemblers), and watch the registers change in simulation.
+- **Step 5: on the board:** memory-mapped output (a store to a special address drives the LEDs/7-seg), so my CPU runs my program on the real board.
+- **Step 6: CPU + UART:** a memory-mapped UART transmitter so the CPU prints text to the PC terminal. This is the main demo.
+- **Step 7 (stretch): 5-stage pipeline** with hazard handling (forwarding, stalls, flushes).
+
+### Résumé polish (throughout / at the end)
+- Everything in git with meaningful commits.
+- A README with a block diagram, a waveform screenshot and a short demo video.
+- Read Vivado's timing report and be able to explain "meets timing at X MHz".
+- Try Verilator or cocotb for verification.
+
+**Time estimate:** roughly 60–80 focused hours to the main CPU demo; a pipeline adds about 20–40.
