@@ -19,7 +19,7 @@ This file gives you (Claude) the context to continue guiding me through a self-s
 
 - **Board:** Digilent **Nexys A7-100T**, FPGA part **`xc7a100tcsg324-1`** (Artix-7). Digilent board files are NOT installed; the part is selected directly.
 - **Tools:** Vivado (GUI) on Windows. Builds, simulation and programming are done by me in Vivado. Git runs from **PowerShell** (not Vivado's Tcl console).
-- **Project folder:** `E:\fpga projects\project_1` (note: the path contains a space, so quote it in commands).
+- **Project folder:** `E:\fpgalearning\project_1`.
 - **Git/GitHub:** repo in the project folder, remote `https://github.com/sleazeballer0784/fpga-learning.git`, branch `main`. Commit after every working step:
   ```
   git add .
@@ -49,6 +49,9 @@ This file gives you (Claude) the context to continue guiding me through a self-s
 - "simulate.log being used by another process" means the old simulation is still running. Fix: File → Close Simulation, end `xsimk.exe` in Task Manager, or restart Vivado.
 - A signal added to the waveform after a run shows nothing until **Restart** and **Run All**.
 - A module only gets built if it's reachable from `top` (nested under it in the Sources tree). Testbenches never go on the board.
+- Simulation only runs 1000 ns by default (`# run 1000ns` in the log). If the testbench needs longer, click **Run All**, or the summary/`$finish` never happens.
+- The log line `Simulation top is '...'` shows which module is being simulated; check it first when a testbench prints nothing.
+- Red underlines in VS Code can be false (its checker may read `.sv` as plain Verilog). Vivado's compile messages are what count.
 
 ---
 
@@ -63,6 +66,8 @@ This file gives you (Claude) the context to continue guiding me through a self-s
 7. Placing modules: `name #(.P(value)) inst (.port(signal), ...);`
 8. Synchronous reset: check `if (rst)` first inside `always_ff`.
 9. Testbench: no ports, `always #5 clk = ~clk;`, `initial begin ... #delay ...; $finish; end`, small parameter values for fast simulation.
+10. Self-checking testbench: nested `for (int i = 0; ...)` loops over inputs, `#1` before reading a combinational output, a reference model stored at the same width as the DUT output, `if (result !== expected)` (`!==` catches X/Z), `int errors`, `$display("... %0d %b %h", ...)`, summary + `$finish`.
+11. Multiplexed display: free-running `refresh` counter, `digit = refresh[18:17]`, one `case (digit)` sets both the value and the active-low one-hot `AN`.
 
 Rules I know: `=` in `always_comb`, `<=` in `always_ff`; one driver per signal; widths matter (wide values get silently truncated); concatenation `{a, b}` puts the first item at the high bits.
 
@@ -83,11 +88,19 @@ Switches → LEDs; AND/OR/XOR/NOT; majority vote; equality (`==` vs bitwise XNOR
 - ✅ Step 2: `blinker.sv` module with `MAX` parameter; first testbench `tb_blinker.sv` (MAX = 4), waveform checked.
 - ✅ Step 3: button counter (saw switch bounce on real hardware), then `debouncer.sv` (`STABLE` parameter, default 1,000,000 = 10 ms; includes the 2-FF synchronizer) with testbench `tb_debouncer.sv` (STABLE = 10, fake bouncy input). Then an up/down counter: BTNU +1, BTND −1, a separate debouncer instance and edge detector for each button, one shared 4-bit counter.
 - ✅ Step 4: synchronous reset from `CPU_RESETN` (inverted with `~`, passed through a debouncer instance), checked first in the counter's `always_ff`.
-- 🔄 **Step 5 (current): multi-digit display.** The spec has been given; I'm writing it. Goal: the 4 rightmost digits show `SW[15:0]` as 4 hex digits (e.g. 1234). Design: a free-running 19-bit `refresh` counter; `digit = refresh[18:17]` (changes every ~1.31 ms); one `always_comb case (digit)` sets both `hex` (a mux over SW nibbles) and `AN` (one-hot active-low); a single shared `hex_to_7seg`; remove the old fixed `assign AN`. Buttons, reset and counter stay; `LED[3:0]` shows `count`. Optional demo: use `refresh[26:25]` to watch the digits light up one at a time.
+- ✅ Step 5: multi-digit display. The 4 rightmost digits show `SW[15:0]` as 4 hex digits: a 19-bit `refresh` counter, `digit = refresh[18:17]` (~1.31 ms per digit), one `always_comb case (digit)` setting `hex` and `AN`, one shared `hex_to_7seg`. Buttons/reset/counter kept, `LED[3:0]` = `count`. Commit `2b8dae0`.
+- ✅ Step 6: self-checking testbench `tb_alu.sv`. Exhaustive: 6 ops × 16 × 16 = 1536 tests, all pass; also checked that it catches a deliberately broken SUB. Commit `82c1567`.
+- 🔄 **Step 7 (current): FSM combination lock.** The spec has been given; I'm writing `lock_fsm.sv`.
+  - Code: BTNU, BTNU, BTNL, BTNR.
+  - 6 states (`typedef enum logic [2:0]`): `IDLE`, `GOT1`, `GOT2`, `GOT3`, `OPEN`, `WRONG`. Center → `IDLE` from any state (checked first). Any wrong direction from IDLE/GOT1–3 → `WRONG`. `OPEN`/`WRONG` stay until center or reset.
+  - Moore outputs: `progress` (0000/0001/0011/0111/1111/0000), `unlocked`, `wrong`.
+  - `lock_fsm` ports: `clk, rst, up, down, left, right, centre` (one-clock pulses) → `unlocked, wrong, progress[3:0]`.
+  - ✅ `lock_fsm.sv` written; ✅ `tb_fsm_lock.sv` (self-checking: `@(negedge clk)` to drive one-clock pulses, a `check` task, 7 scenarios) — all checks pass.
+  - Next: `btn_pulse.sv` (debouncer + edge detector, `STABLE` parameter). Then top: 5 `btn_pulse` instances, remove the up/down counter, `LED[3:0]`=progress, `LED[4]`=wrong, `LED[15:8]`=`{8{unlocked}}`, uncomment BTNL/BTNR/BTNC in the XDC. 7-seg stays.
 - ⬜ Exercise I skipped and should still do: rewrite the debouncer from a blank file (`debouncer2.sv`) without looking, and test it with `tb_debouncer`.
 
 ### Files in the project now
-Design: `top.sv`, `hex_to_7seg.sv`, `debouncer.sv`, `alu.sv` (unused now), `blinker.sv` (unused now). Simulation: `tb_blinker.sv`, `tb_debouncer.sv`. Constraints: `Nexys-A7-100T-Master.xdc`. **Read the actual files in the repo before advising**; they're the source of truth.
+Design: `top.sv`, `hex_to_7seg.v` (a Verilog file, not `.sv`), `debouncer.sv`, `alu.sv` (not used by top), `blinker.sv` (unused now), `lock_fsm.sv` (ports `up, down, left, right, centre` — British spelling). Simulation: `tb_blinker.sv`, `tb_debouncer.sv`, `tb_alu.sv`, `tb_fsm_lock.sv` (module `tb_fsm_lock`). Constraints: `Nexys-A7-100T-Master.xdc`. **Read the actual files in the repo before advising**; they're the source of truth.
 
 ---
 
@@ -96,9 +109,9 @@ Design: `top.sv`, `hex_to_7seg.sv`, `debouncer.sv`, `alu.sv` (unused now), `blin
 Each step lists what I should see when it's done.
 
 ### Stage 3: finish
-- **Step 5: multi-digit display** (current): 4 different hex digits shown at once.
-- **Step 6: self-checking testbench:** a testbench for `alu.sv` that applies inputs, compares against expected values and prints `PASS` / `FAIL: ... expected ...` in the console (`$display`, `if` checks, error count, loops over test vectors). This is the key verification skill for internships.
-- **Step 7: finite state machine:** a combination lock. Enter a button sequence; LEDs show unlocked or wrong. Cover: state encoding with `typedef enum`, the two-block FSM style (`always_ff` state register + `always_comb` next-state/outputs), blocking vs non-blocking assignments, and why you never gate the clock (use clock enables instead). Simulate it with a testbench first.
+- ✅ **Step 5: multi-digit display:** 4 different hex digits shown at once.
+- ✅ **Step 6: self-checking testbench:** a testbench for `alu.sv` that applies inputs, compares against expected values and prints `PASS` / `FAIL: ... expected ...` in the console (`$display`, `if` checks, error count, loops over test vectors). This is the key verification skill for internships.
+- 🔄 **Step 7: finite state machine** (current): a combination lock. Enter a button sequence; LEDs show unlocked or wrong. Cover: state encoding with `typedef enum`, the two-block FSM style (`always_ff` state register + `always_comb` next-state/outputs), blocking vs non-blocking assignments, and why you never gate the clock (use clock enables instead). Simulate it with a testbench first.
 
 ### Stage 4: talking to the outside world
 - **Step 1: UART transmitter:** press a button and "Hello!" appears in a PC serial terminal (e.g. PuTTY or Tera Term, 115200 baud, 8N1). Baud-rate tick counter (100 MHz / 115200 ≈ 868 clocks per bit), shift register, start/stop bits, FSM.
