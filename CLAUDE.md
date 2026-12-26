@@ -51,6 +51,9 @@ This file gives you (Claude) the context to continue guiding me through a self-s
 - A module only gets built if it's reachable from `top` (nested under it in the Sources tree). Testbenches never go on the board.
 - Simulation only runs 1000 ns by default (`# run 1000ns` in the log). If the testbench needs longer, click **Run All**, or the summary/`$finish` never happens.
 - The log line `Simulation top is '...'` shows which module is being simulated; check it first when a testbench prints nothing.
+- Vivado only reads **saved** files. Save in VS Code (no white dot on the tab) before every build or simulation.
+- Build errors are in the **Messages** tab or Design Runs → right-click `impl_1` → Open Run Log, not in the simulator's Tcl output. "Unconstrained Logical Port: N ports" = N ports in `top.sv` have no uncommented XDC line.
+- An error is often reported one line late (a missing `;` shows up as "syntax error near" the next line's first word).
 - Red underlines in VS Code can be false (its checker may read `.sv` as plain Verilog). Vivado's compile messages are what count.
 
 ---
@@ -68,6 +71,9 @@ This file gives you (Claude) the context to continue guiding me through a self-s
 9. Testbench: no ports, `always #5 clk = ~clk;`, `initial begin ... #delay ...; $finish; end`, small parameter values for fast simulation.
 10. Self-checking testbench: nested `for (int i = 0; ...)` loops over inputs, `#1` before reading a combinational output, a reference model stored at the same width as the DUT output, `if (result !== expected)` (`!==` catches X/Z), `int errors`, `$display("... %0d %b %h", ...)`, summary + `$finish`.
 11. Multiplexed display: free-running `refresh` counter, `digit = refresh[18:17]`, one `case (digit)` sets both the value and the active-low one-hot `AN`.
+12. Two-block FSM: `typedef enum logic [2:0] {...} state_t;`, `always_ff` state register (reset first), `always_comb` next-state with `next = state;` as the first line, and a separate `always_comb case (state)` assigning every output in every branch (Moore).
+13. FSM testbench: drive inputs and call checks on `@(negedge clk)` (the design acts on posedge, so this avoids races); a one-clock press = `@(negedge clk) x = 1;` then `@(negedge clk) x = 0;`; a `task automatic check(input ...)` for repeated checks.
+14. Wrapper module: `btn_pulse` = `debouncer` instance + edge detector, passing parameters down with `#(.STABLE(STABLE))`. Replication: `{8{x}}`.
 
 Rules I know: `=` in `always_comb`, `<=` in `always_ff`; one driver per signal; widths matter (wide values get silently truncated); concatenation `{a, b}` puts the first item at the high bits.
 
@@ -83,24 +89,27 @@ Switches → LEDs; AND/OR/XOR/NOT; majority vote; equality (`==` vs bitwise XNOR
 - 4-bit adder with carry: `assign {carry, sum} = a + b;`
 - `alu.sv`: 4-bit ALU, `op` 3 bits: 000 ADD, 001 SUB, 010 AND, 011 OR, 100 XOR, 101 SLT. A=`SW[3:0]`, B=`SW[7:4]`, op=`SW[10:8]`, zero flag on `LED[15]`.
 
-### Stage 3: sequential logic (in progress)
+### Stage 3: sequential logic ✅
 - ✅ Step 1: 1 Hz LED blinker; two blinkers at different rates.
 - ✅ Step 2: `blinker.sv` module with `MAX` parameter; first testbench `tb_blinker.sv` (MAX = 4), waveform checked.
 - ✅ Step 3: button counter (saw switch bounce on real hardware), then `debouncer.sv` (`STABLE` parameter, default 1,000,000 = 10 ms; includes the 2-FF synchronizer) with testbench `tb_debouncer.sv` (STABLE = 10, fake bouncy input). Then an up/down counter: BTNU +1, BTND −1, a separate debouncer instance and edge detector for each button, one shared 4-bit counter.
 - ✅ Step 4: synchronous reset from `CPU_RESETN` (inverted with `~`, passed through a debouncer instance), checked first in the counter's `always_ff`.
 - ✅ Step 5: multi-digit display. The 4 rightmost digits show `SW[15:0]` as 4 hex digits: a 19-bit `refresh` counter, `digit = refresh[18:17]` (~1.31 ms per digit), one `always_comb case (digit)` setting `hex` and `AN`, one shared `hex_to_7seg`. Buttons/reset/counter kept, `LED[3:0]` = `count`. Commit `2b8dae0`.
 - ✅ Step 6: self-checking testbench `tb_alu.sv`. Exhaustive: 6 ops × 16 × 16 = 1536 tests, all pass; also checked that it catches a deliberately broken SUB. Commit `82c1567`.
-- 🔄 **Step 7 (current): FSM combination lock.** The spec has been given; I'm writing `lock_fsm.sv`.
+- ✅ Step 7: FSM combination lock, working on the board.
   - Code: BTNU, BTNU, BTNL, BTNR.
   - 6 states (`typedef enum logic [2:0]`): `IDLE`, `GOT1`, `GOT2`, `GOT3`, `OPEN`, `WRONG`. Center → `IDLE` from any state (checked first). Any wrong direction from IDLE/GOT1–3 → `WRONG`. `OPEN`/`WRONG` stay until center or reset.
   - Moore outputs: `progress` (0000/0001/0011/0111/1111/0000), `unlocked`, `wrong`.
   - `lock_fsm` ports: `clk, rst, up, down, left, right, centre` (one-clock pulses) → `unlocked, wrong, progress[3:0]`.
   - ✅ `lock_fsm.sv` written; ✅ `tb_fsm_lock.sv` (self-checking: `@(negedge clk)` to drive one-clock pulses, a `check` task, 7 scenarios) — all checks pass.
-  - Next: `btn_pulse.sv` (debouncer + edge detector, `STABLE` parameter). Then top: 5 `btn_pulse` instances, remove the up/down counter, `LED[3:0]`=progress, `LED[4]`=wrong, `LED[15:8]`=`{8{unlocked}}`, uncomment BTNL/BTNR/BTNC in the XDC. 7-seg stays.
-- ⬜ Exercise I skipped and should still do: rewrite the debouncer from a blank file (`debouncer2.sv`) without looking, and test it with `tb_debouncer`.
+  - ✅ `btn_pulse.sv` (debouncer instance + edge detector, `STABLE` passed through). ✅ top: reset debouncer (level) + 5 `btn_pulse` instances (`z_up` … `z_centre` → `up_p` … `centre_p`), `lock_fsm locky`, `LED[3:0]`=progress, `LED[4]`=wrong, `LED[15:8]`=`{8{unlocked}}`; the up/down counter was removed. 7-seg still shows the switches.
+- Debouncer rewrite exercise: reviewed line by line (synchronizer, counter, trusted value) instead of rewriting; closed, `debouncer2.sv` deleted.
+
+### Stage 4: talking to the outside world (in progress)
+- 🔄 **Step 1 (current): UART transmitter.** The spec has been given. Plan: `uart_tx.sv` (one byte: `start` pulse + `data[7:0]` → `tx` line, `busy`; parameter `CLKS_PER_BIT` = 868; FSM IDLE/START/DATA/STOP; baud counter + bit index + shift register), `tb_uart_tx.sv` (CLKS_PER_BIT = 4, self-checking: samples `tx` mid-bit and rebuilds the byte), then a "Hello!" sender in top (BTNC triggers it) and the XDC line for `UART_RXD_OUT`.
 
 ### Files in the project now
-Design: `top.sv`, `hex_to_7seg.v` (a Verilog file, not `.sv`), `debouncer.sv`, `alu.sv` (not used by top), `blinker.sv` (unused now), `lock_fsm.sv` (ports `up, down, left, right, centre` — British spelling). Simulation: `tb_blinker.sv`, `tb_debouncer.sv`, `tb_alu.sv`, `tb_fsm_lock.sv` (module `tb_fsm_lock`). Constraints: `Nexys-A7-100T-Master.xdc`. **Read the actual files in the repo before advising**; they're the source of truth.
+Design: `top.sv`, `hex_to_7seg.v` (a Verilog file, not `.sv`), `debouncer.sv`, `btn_pulse.sv`, `alu.sv` (not used by top), `blinker.sv` (unused now), `lock_fsm.sv` (ports `up, down, left, right, centre` — British spelling). Simulation: `tb_blinker.sv`, `tb_debouncer.sv`, `tb_alu.sv`, `tb_fsm_lock.sv` (module `tb_fsm_lock`). Constraints: `Nexys-A7-100T-Master.xdc`. **Read the actual files in the repo before advising**; they're the source of truth.
 
 ---
 
@@ -111,7 +120,7 @@ Each step lists what I should see when it's done.
 ### Stage 3: finish
 - ✅ **Step 5: multi-digit display:** 4 different hex digits shown at once.
 - ✅ **Step 6: self-checking testbench:** a testbench for `alu.sv` that applies inputs, compares against expected values and prints `PASS` / `FAIL: ... expected ...` in the console (`$display`, `if` checks, error count, loops over test vectors). This is the key verification skill for internships.
-- 🔄 **Step 7: finite state machine** (current): a combination lock. Enter a button sequence; LEDs show unlocked or wrong. Cover: state encoding with `typedef enum`, the two-block FSM style (`always_ff` state register + `always_comb` next-state/outputs), blocking vs non-blocking assignments, and why you never gate the clock (use clock enables instead). Simulate it with a testbench first.
+- ✅ **Step 7: finite state machine:** a combination lock. Enter a button sequence; LEDs show unlocked or wrong. Cover: state encoding with `typedef enum`, the two-block FSM style (`always_ff` state register + `always_comb` next-state/outputs), blocking vs non-blocking assignments, and why you never gate the clock (use clock enables instead). Simulate it with a testbench first.
 
 ### Stage 4: talking to the outside world
 - **Step 1: UART transmitter:** press a button and "Hello!" appears in a PC serial terminal (e.g. PuTTY or Tera Term, 115200 baud, 8N1). Baud-rate tick counter (100 MHz / 115200 ≈ 868 clocks per bit), shift register, start/stop bits, FSM.

@@ -50,8 +50,8 @@ module lock_fsm(
                   else if (down | up | left) begin
                      next = WRONG;
                   end
-            OPEN:  ;   // stay until centre or reset
-            WRONG: ;   // stay until centre or reset
+            OPEN:  ;   
+            WRONG: ;   
             default: next = IDLE;
         endcase
         end
